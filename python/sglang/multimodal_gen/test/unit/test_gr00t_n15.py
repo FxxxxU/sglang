@@ -10,6 +10,7 @@ import random
 from collections import OrderedDict
 from types import SimpleNamespace
 
+import msgspec
 import pytest
 import torch
 import torch.nn.functional as F
@@ -459,7 +460,8 @@ def test_request_fields_are_a_whitelist():
     assert sp.output_path is None and sp.save_output is False and sp.seed == 42
 
 
-def test_preprocessed_tensors_decode_from_json():
+@pytest.mark.parametrize("prefix", ["", "observation."])
+def test_preprocessed_tensors_decode_from_json(prefix):
     ids = np.arange(12, dtype=np.int64).reshape(2, 6)
     payload = {
         "input": {
@@ -473,7 +475,12 @@ def test_preprocessed_tensors_decode_from_json():
             }
         }
     }
+    fields = payload["input"]["observation"]
+    noise = np.ones((2, 4, TINY.action_horizon, TINY.action_dim), np.float32)
+    fields["step_noise"] = _json_tensor(noise)
+    payload["input"]["observation"] = {prefix + k: v for k, v in fields.items()}
     sp = build_action_sampling_params(payload, _server_args())
+    assert np.array_equal(sp.step_noise, noise)
     assert np.array_equal(sp.input_ids, ids)
     assert sp.state_mask.dtype == np.bool_ and sp.embodiment_id.tolist() == [2, 2]
     observation = sp.build_request_extra()["vla"]["observation"]
@@ -591,6 +598,8 @@ def _run_stages(
     }
     if observation.noise is not None:
         tensors["noise"] = observation.noise.numpy()
+    if observation.step_noise is not None:
+        tensors["step_noise"] = observation.step_noise.numpy()
     payload = {
         "request_id": "r",
         "input": {"observation": tensors},
@@ -616,6 +625,45 @@ def _tiny_policy() -> GR00TN15PolicyModel:
     return GR00TN15PolicyModel(
         _random_model(), model_path="", device=torch.device("cpu")
     )
+
+
+def test_step_noise_uses_requested_denoising_steps():
+    policy = _tiny_policy()
+    obs = _observation(batch=2)
+    noise = torch.randn(2, 2, TINY.action_horizon, TINY.action_dim)
+    obs = msgspec.structs.replace(obs, step_noise=noise)
+    got = _run_stages(
+        policy, obs, num_inference_steps=2, sde_steps=[1], action_space="normalized"
+    )
+    expected = policy.sample_actions(
+        policy.encode_prefix(obs),
+        noise=obs.noise,
+        step_noise=noise,
+        num_steps=2,
+        sde=GR00TN15SdeConfig(noise_method="flow_sde", noise_level=0.5, sde_steps=(1,)),
+    )
+    assert np.array_equal(got["actions"], expected.actions.numpy())
+    with pytest.raises(ValueError, match="step_noise"):
+        _run_stages(policy, obs, num_inference_steps=3, sde_steps=[2])
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [("embodiment_id", 1), ("attention_mask", 2), ("input_ids", -1)],
+)
+def test_preprocessed_request_rejects_invalid_indices(field, value):
+    obs = _observation(batch=2)
+    getattr(obs, field).flatten()[0] = value
+    with pytest.raises(ValueError, match=field):
+        _run_stages(_tiny_policy(), obs)
+
+
+def test_image_token_counts_must_match_each_sample():
+    obs = _observation(batch=2)
+    obs.input_ids[0, 2] = 0
+    obs.input_ids[1, 0] = TINY.image_token_index
+    with pytest.raises(ValueError, match="image token count"):
+        _run_stages(_tiny_policy(), obs)
 
 
 def test_stage_chain_matches_policy_and_keeps_input_order():

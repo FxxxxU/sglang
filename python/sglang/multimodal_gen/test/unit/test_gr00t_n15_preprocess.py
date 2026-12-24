@@ -243,6 +243,18 @@ def _raw(batch: int, tasks: list[str]) -> dict:
     }
 
 
+def test_raw_step_noise_follows_requested_steps(tmp_path, monkeypatch):
+    processor = _preprocessor(tmp_path, monkeypatch)
+    raw = _raw(2, ["pick up the bowl"])
+    cfg = processor.config
+    noise = torch.randn(2, 3, cfg.action_horizon, cfg.action_dim)
+    raw.update(step_noise=noise, num_inference_steps=3)
+    torch.testing.assert_close(processor(raw).step_noise, noise)
+    del raw["num_inference_steps"]
+    with pytest.raises(ValueError, match="step_noise"):
+        processor(raw)
+
+
 def test_prompt_cache_matches_batch_tokenization(tmp_path, monkeypatch):
     """Memoized ids reproduce `tokenizer(texts, padding=True)` incl. left padding."""
     cached = _preprocessor(tmp_path, monkeypatch, cache=2)

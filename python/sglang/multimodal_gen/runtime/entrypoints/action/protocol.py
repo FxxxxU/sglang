@@ -408,6 +408,11 @@ def _build_action_model_sampling_params(
             sampling_kwargs[name] = parameters[name]
         elif observation.get(name) is not None:
             sampling_kwargs[name] = observation[name]
+        elif (
+            name in _TENSOR_OBSERVATION_KEYS
+            and observation.get(f"observation.{name}") is not None
+        ):
+            sampling_kwargs[name] = observation[f"observation.{name}"]
     supported_fields = _sampling_params_field_names(sampling_params_cls)
     sp = sampling_params_cls(
         **{

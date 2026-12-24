@@ -95,6 +95,8 @@ class GR00TN15SamplingParams(ActionSamplingParams):
     def build_request_extra(self) -> dict[str, Any]:
         extra = super().build_request_extra()
         observation = dict(self.observation or {})
+        # Keep the caller's noise schedule even when a warmup copy runs fewer steps.
+        observation["num_inference_steps"] = self.num_inference_steps
         for name in (
             "images",
             "state",

@@ -437,8 +437,16 @@ class GR00TN15PolicyModel(nn.Module):
         self, observation: GR00TN15Observation, *, use_cuda_graph: bool = True
     ) -> GR00TN15Context:
         """Backbone + VL self-attention + state encoder; inputs cast as RLinf does (fp32 -> bf16)."""
-        expected = observation.pixel_values.shape[0] * self.cfg.num_image_tokens
-        if int((observation.input_ids == self.cfg.image_token_index).sum()) != expected:
+        ids = observation.input_ids
+        if ((ids < 0) | (ids >= self.cfg.llm_vocab_size)).any():
+            raise ValueError(f"input_ids must be in [0, {self.cfg.llm_vocab_size})")
+        # The backbone scatters flattened image features in sample order.
+        expected = observation.num_cameras * self.cfg.num_image_tokens
+        if (
+            observation.pixel_values.shape[0]
+            != observation.batch_size * observation.num_cameras
+            or ((ids == self.cfg.image_token_index).sum(dim=1) != expected).any()
+        ):
             raise ValueError("GR00T N1.5 image token count does not match pixel_values")
         embodiment_id = observation.embodiment_id.to(self.device)
         inputs = (

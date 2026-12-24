@@ -348,7 +348,9 @@ def _frames_view(value: Any, batch_size: int) -> torch.Tensor:
     return tensor.contiguous()
 
 
-def _as_batch(value: Any, *, dtype: torch.dtype, ndim: int) -> torch.Tensor:
+def _as_batch(
+    value: Any, *, dtype: torch.dtype | None = None, ndim: int
+) -> torch.Tensor:
     tensor = torch.as_tensor(value, dtype=dtype)
     while tensor.ndim < ndim:
         tensor = tensor.unsqueeze(0)
@@ -403,7 +405,7 @@ class GR00TN15Preprocessor:
                 (batch_size,), self.embodiment_id, dtype=torch.long
             ),
             noise=self._noise(raw.get("noise"), batch_size),
-            step_noise=self._step_noise(raw.get("step_noise"), batch_size),
+            step_noise=self._step_noise(raw, batch_size),
             batch_size=batch_size,
             num_cameras=len(self.layout.video_keys),
         )
@@ -576,13 +578,14 @@ class GR00TN15Preprocessor:
             )
         return tensor
 
-    def _step_noise(self, step_noise: Any, batch_size: int) -> torch.Tensor | None:
+    def _step_noise(self, raw: dict[str, Any], batch_size: int) -> torch.Tensor | None:
+        step_noise = raw.get("step_noise")
         if step_noise is None:
             return None
         tensor = _as_batch(step_noise, dtype=torch.float32, ndim=4)
         expected = (
             batch_size,
-            self.config.num_inference_steps,
+            raw.get("num_inference_steps", self.config.num_inference_steps),
             self.config.action_horizon,
             self.config.action_dim,
         )
@@ -594,14 +597,42 @@ class GR00TN15Preprocessor:
 
     def _from_preprocessed(self, raw: dict[str, Any]) -> GR00TN15Observation:
         """Bypass: input_ids/attention_mask/pixel_values/state are model inputs already."""
-        input_ids = _as_batch(raw["input_ids"], dtype=torch.long, ndim=2)
+        input_ids = _as_batch(raw["input_ids"], ndim=2)
+        if (
+            input_ids.ndim != 2
+            or not input_ids.numel()
+            or input_ids.is_floating_point()
+        ):
+            raise ValueError("input_ids must be a nonempty matrix of integer token IDs")
         batch_size = input_ids.shape[0]
+        attention_mask = _as_batch(raw["attention_mask"], ndim=2)
+        if (
+            attention_mask.shape != input_ids.shape
+            or not ((attention_mask == 0) | (attention_mask == 1)).all()
+        ):
+            raise ValueError("attention_mask must be binary and match input_ids")
+        embodiment_id = torch.full((batch_size,), self.embodiment_id, dtype=torch.long)
+        if raw.get("embodiment_id") is not None and not torch.equal(
+            _as_batch(raw["embodiment_id"], ndim=1), embodiment_id
+        ):
+            raise ValueError(
+                f"Expected embodiment_id {self.embodiment_id} for all {batch_size} samples"
+            )
         pixel_values = torch.as_tensor(raw["pixel_values"])
         if pixel_values.ndim == 5:
+            if pixel_values.shape[0] != batch_size:
+                raise ValueError("pixel_values batch size must match input_ids")
             pixel_values = pixel_values.flatten(0, 1)
+        if (
+            pixel_values.ndim != 4
+            or not pixel_values.shape[0]
+            or pixel_values.shape[0] % batch_size
+        ):
+            raise ValueError(
+                "pixel_values must provide the same number of cameras per sample"
+            )
         state = _as_batch(raw["state"], dtype=torch.float32, ndim=3)
         state_mask = raw.get("state_mask")
-        embodiment_id = raw.get("embodiment_id")
         prompts = raw.get("prompt") or [""] * batch_size
         return GR00TN15Observation(
             prompt=(
@@ -610,21 +641,17 @@ class GR00TN15Preprocessor:
                 else [str(prompts)]
             ),
             pixel_values=pixel_values,
-            input_ids=input_ids,
-            attention_mask=_as_batch(raw["attention_mask"], dtype=torch.long, ndim=2),
+            input_ids=input_ids.long(),
+            attention_mask=attention_mask.long(),
             state=state,
             state_mask=(
                 torch.ones_like(state, dtype=torch.bool)
                 if state_mask is None
                 else _as_batch(state_mask, dtype=torch.bool, ndim=3)
             ),
-            embodiment_id=(
-                torch.full((batch_size,), self.embodiment_id, dtype=torch.long)
-                if embodiment_id is None
-                else _as_batch(embodiment_id, dtype=torch.long, ndim=1)
-            ),
+            embodiment_id=embodiment_id,
             noise=self._noise(raw.get("noise"), batch_size),
-            step_noise=self._step_noise(raw.get("step_noise"), batch_size),
+            step_noise=self._step_noise(raw, batch_size),
             batch_size=batch_size,
             num_cameras=pixel_values.shape[0] // batch_size,
         )
