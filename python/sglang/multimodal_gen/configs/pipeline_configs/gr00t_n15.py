@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
+from __future__ import annotations
+
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import torch
 
@@ -11,13 +14,14 @@ from sglang.multimodal_gen.configs.pipeline_configs.base import (
 from sglang.multimodal_gen.configs.pipeline_configs.model_deployment_config import (
     ModelDeploymentConfig,
 )
-from sglang.multimodal_gen.runtime.models.vlas.gr00t_n15_policy import (
-    GR00TN15PerfConfig,
-)
-from sglang.multimodal_gen.runtime.pipelines_core.stages.model_specific_stages.gr00t_n15_preprocess import (
-    EMBODIMENT_LAYOUTS,
-    GR00TN15ProcessorConfig,
-)
+
+if TYPE_CHECKING:
+    from sglang.multimodal_gen.runtime.models.vlas.gr00t_n15_policy import (
+        GR00TN15PerfConfig,
+    )
+    from sglang.multimodal_gen.runtime.pipelines_core.stages.model_specific_stages.gr00t_n15_preprocess import (
+        GR00TN15ProcessorConfig,
+    )
 
 _DTYPES = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}
 
@@ -88,6 +92,10 @@ class GR00TN15PipelineConfig(PipelineConfig):
         self._validate_gr00t_config()
 
     def _validate_gr00t_config(self) -> None:
+        from sglang.multimodal_gen.runtime.pipelines_core.stages.model_specific_stages.gr00t_n15_preprocess import (
+            EMBODIMENT_LAYOUTS,
+        )
+
         if self.numerics_profile not in NUMERICS_PROFILES:
             raise ValueError(
                 f"GR00T N1.5 numerics_profile must be one of {NUMERICS_PROFILES}, "
@@ -107,6 +115,10 @@ class GR00TN15PipelineConfig(PipelineConfig):
         self.perf_config().validate()
 
     def perf_config(self) -> GR00TN15PerfConfig:
+        from sglang.multimodal_gen.runtime.models.vlas.gr00t_n15_policy import (
+            GR00TN15PerfConfig,
+        )
+
         return GR00TN15PerfConfig(
             hoist_invariants=self.hoist_invariants,
             backbone_cuda_graph=self.enable_backbone_cuda_graph,
@@ -122,12 +134,20 @@ class GR00TN15PipelineConfig(PipelineConfig):
 
     @property
     def image_keys(self) -> tuple[str, ...]:
+        from sglang.multimodal_gen.runtime.pipelines_core.stages.model_specific_stages.gr00t_n15_preprocess import (
+            EMBODIMENT_LAYOUTS,
+        )
+
         return EMBODIMENT_LAYOUTS[self.embodiment_tag].video_keys
 
     def torch_dtype(self) -> torch.dtype:
         return _DTYPES[self.materialize_dtype]
 
     def processor_config(self) -> GR00TN15ProcessorConfig:
+        from sglang.multimodal_gen.runtime.pipelines_core.stages.model_specific_stages.gr00t_n15_preprocess import (
+            GR00TN15ProcessorConfig,
+        )
+
         return GR00TN15ProcessorConfig(
             embodiment_tag=self.embodiment_tag,
             max_seq_len=self.max_seq_len,

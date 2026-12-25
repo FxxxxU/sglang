@@ -23,6 +23,7 @@ class ActionSamplingParams:
     # Model-specific fields the HTTP builder copies from `parameters`, then
     # from the observation; anything not listed here is never request-settable.
     request_fields: ClassVar[tuple[str, ...]] = ()
+    tensor_fields: ClassVar[tuple[str, ...]] = ()
 
     data_type: DataType = DataType.ACTION
     request_id: str | None = field(default=None, metadata={"batch_sig_exclude": True})

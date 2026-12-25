@@ -31,9 +31,9 @@ class GR00TN15SamplingParams(ActionSamplingParams):
     `state` raw [N, D]. Pre-processed path: PREPROCESSED_FIELDS plus `state`.
     """
 
+    tensor_fields: ClassVar[tuple[str, ...]] = ("step_noise", *PREPROCESSED_FIELDS)
     request_fields: ClassVar[tuple[str, ...]] = (
-        "step_noise",
-        *PREPROCESSED_FIELDS,
+        *tensor_fields,
         "noise_seed",
         "embodiment_tag",
         "action_space",

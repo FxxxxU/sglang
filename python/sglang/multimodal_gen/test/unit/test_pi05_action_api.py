@@ -69,6 +69,13 @@ def test_action_adjust_skips_visual_image_video_logic():
     assert params.return_file_paths_only is False
 
 
+def test_pi05_ignores_other_policies_tensor_fields():
+    metadata = {"values": [1, 2], "shape": [3]}
+    payload = {"input": {"observation": {"input_ids": metadata}}}
+    params = build_action_sampling_params(payload, _server_args())
+    assert params.observation["input_ids"] == metadata
+
+
 def test_action_request_schema_builds_pi05_sampling_params():
     image = np.zeros((8, 8, 3), dtype=np.uint8)
     payload = {

@@ -333,16 +333,13 @@ _MODEL_HF_PATH_TO_NAME: Dict[str, str] = {}
 # Detectors to identify model families from paths or class names
 _MODEL_NAME_DETECTORS: List[Tuple[str, Callable[[str], bool]]] = []
 
-# Local checkpoints identified by the `model_type` in their config.json. Path
-# names cannot tell apart checkpoint families that share a repo prefix, such as
-# RLinf's GR00T N1.5, N1.6 and N1.7 releases.
-_MODEL_TYPE_TO_NAME: Dict[str, str] = {}
-KNOWN_NON_DIFFUSERS_MODEL_TYPES: Dict[str, str] = {
-    "gr00t_n1_5": "GR00TN15Pipeline",
-}
+# Unlike repository names, local directories can be renamed freely. Resolve
+# their model_type to the same registered HF ID for CLI and config discovery.
+_GR00T_N15_HF_IDS = ("nvidia/GR00T-N1.5-3B", "RLinf/RLinf-Gr00t-SFT-Spatial")
+_GR00T_N15_MODEL_TYPE = "gr00t_n1_5"
 
 
-def local_checkpoint_model_type(model_path: str) -> Optional[str]:
+def _local_checkpoint_model_type(model_path: str) -> Optional[str]:
     """Return `model_type` from a local checkpoint's config.json, if any."""
     config_path = os.path.join(model_path, "config.json")
     if not os.path.isfile(config_path):
@@ -365,11 +362,7 @@ KNOWN_NON_DIFFUSERS_DIFFUSION_MODEL_PATTERNS: Dict[str, str] = {
     "lerobot/pi05": "Pi05Pipeline",
     "pi05": "Pi05Pipeline",
     "pi0.5": "Pi05Pipeline",
-    # GR00T N1.5 only; plain "gr00t" would also catch N1.6 checkpoints.
-    "gr00t-n1.5": "GR00TN15Pipeline",
-    "gr00t_n1.5": "GR00TN15Pipeline",
-    "gr00t-n1d5": "GR00TN15Pipeline",
-    "rlinf/rlinf-gr00t-sft-spatial": "GR00TN15Pipeline",
+    **{path.lower(): "GR00TN15Pipeline" for path in _GR00T_N15_HF_IDS},
     "hunyuan3d": "Hunyuan3D2Pipeline",
     "flux.2-dev-nvfp4": "Flux2NvfpPipeline",
     "fal/ideogram-v4-fast": "Ideogram4FastPipeline",
@@ -383,12 +376,9 @@ def register_configs(
     pipeline_config_cls: Type[PipelineConfig],
     hf_model_paths: Optional[List[str]] = None,
     model_detectors: Optional[List[Callable[[str], bool]]] = None,
-    model_types: Optional[List[str]] = None,
 ) -> str:
     """
     Registers configuration classes for a new model family.
-
-    `model_types` match the `model_type` in a local checkpoint's config.json.
     """
     model_id = str(len(_CONFIG_REGISTRY))
 
@@ -407,8 +397,6 @@ def register_configs(
     if model_detectors:
         for detector in model_detectors:
             _MODEL_NAME_DETECTORS.append((model_id, detector))
-    for model_type in model_types or []:
-        _MODEL_TYPE_TO_NAME[model_type] = model_id
     return model_id
 
 
@@ -487,11 +475,22 @@ def _normalize_hf_cache_path(path: str) -> str:
     return os.path.normpath(path).lower().replace("\\", "/")
 
 
+def _registered_paths_for_checkpoint(model_path: str) -> Tuple[str, List[str]]:
+    """A local config takes precedence over a misleading GR00T directory name."""
+    model_type = _local_checkpoint_model_type(model_path)
+    paths = sorted(_MODEL_HF_PATH_TO_NAME, key=len, reverse=True)
+    if model_type == _GR00T_N15_MODEL_TYPE:
+        model_path = _GR00T_N15_HF_IDS[0]
+    elif model_type is not None:
+        paths = [path for path in paths if path not in _GR00T_N15_HF_IDS]
+    return model_path, paths
+
+
 def has_registered_diffusion_model_path(model_path: str) -> bool:
     _ensure_registry_initialized()
-    all_model_hf_paths = sorted(_MODEL_HF_PATH_TO_NAME.keys(), key=len, reverse=True)
+    model_path, all_model_hf_paths = _registered_paths_for_checkpoint(model_path)
 
-    if model_path in _MODEL_HF_PATH_TO_NAME:
+    if model_path in all_model_hf_paths:
         return True
 
     model_short_name = get_model_short_name(model_path.lower())
@@ -519,7 +518,7 @@ def _get_config_info(
     Gets the ConfigInfo for a given model path using mappings and detectors.
     """
     _ensure_registry_initialized()
-    all_model_hf_paths = sorted(_MODEL_HF_PATH_TO_NAME.keys(), key=len, reverse=True)
+    model_path, all_model_hf_paths = _registered_paths_for_checkpoint(model_path)
 
     # 0. Explicit model_id override: match by short name
     if model_id is not None:
@@ -535,14 +534,8 @@ def _get_config_info(
             "falling back to automatic detection."
         )
 
-    # 0b. Local checkpoint whose config.json names a registered model_type
-    model_type_id = _MODEL_TYPE_TO_NAME.get(local_checkpoint_model_type(model_path))
-    if model_type_id is not None:
-        logger.debug(f"Resolved model path '{model_path}' from config.json model_type.")
-        return _CONFIG_REGISTRY.get(model_type_id)
-
     # 1. Exact match
-    if model_path in _MODEL_HF_PATH_TO_NAME:
+    if model_path in all_model_hf_paths:
         model_id = _MODEL_HF_PATH_TO_NAME[model_path]
         logger.debug(f"Resolved model path '{model_path}' from exact path match.")
         return _CONFIG_REGISTRY.get(model_id)
@@ -820,17 +813,7 @@ def _register_configs():
     register_configs(
         sampling_param_cls=GR00TN15SamplingParams,
         pipeline_config_cls=GR00TN15PipelineConfig,
-        hf_model_paths=[
-            "nvidia/GR00T-N1.5-3B",
-            "RLinf/RLinf-Gr00t-SFT-Spatial",
-        ],
-        model_detectors=[
-            lambda hf_id: any(
-                pattern in hf_id.lower()
-                for pattern in ("gr00t-n1.5", "gr00t_n1.5", "gr00t-n1d5")
-            ),
-        ],
-        model_types=["gr00t_n1_5"],
+        hf_model_paths=list(_GR00T_N15_HF_IDS),
     )
 
     # LTX-2
@@ -1429,14 +1412,14 @@ def is_known_non_diffusers_multimodal_model(model_path: str) -> bool:
 
 def get_non_diffusers_pipeline_name(model_path: str) -> Optional[str]:
     """Get the pipeline name for a known non-diffusers model."""
-    pipeline_name = KNOWN_NON_DIFFUSERS_MODEL_TYPES.get(
-        local_checkpoint_model_type(model_path)
-    )
-    if pipeline_name is not None:
-        return pipeline_name
+    model_type = _local_checkpoint_model_type(model_path)
+    if model_type == _GR00T_N15_MODEL_TYPE:
+        return "GR00TN15Pipeline"
     normalized_model_path = _normalize_hf_cache_path(model_path)
     model_short_name = get_model_short_name(normalized_model_path)
     for pattern, pipeline_name in KNOWN_NON_DIFFUSERS_DIFFUSION_MODEL_PATTERNS.items():
+        if pipeline_name == "GR00TN15Pipeline" and model_type is not None:
+            continue
         pattern = pattern.lower()
         if "/" not in pattern and pattern in normalized_model_path:
             return pipeline_name

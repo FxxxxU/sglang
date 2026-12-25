@@ -547,6 +547,7 @@ class VLATensorGraphRunner:
 
     def clear(self) -> None:
         self._cache.clear()
+        self._disabled_signatures.clear()
 
     def _capture(
         self,

@@ -346,6 +346,7 @@ from sglang.multimodal_gen.configs.sample.gr00t_n15 import (  # noqa: E402
 from sglang.multimodal_gen.registry import (  # noqa: E402
     _get_config_info,
     get_non_diffusers_pipeline_name,
+    is_registered_diffusion_model_path,
 )
 from sglang.multimodal_gen.runtime.entrypoints.action.protocol import (  # noqa: E402
     action_generation_response,
@@ -513,6 +514,24 @@ def test_pipeline_config_contract():
         GR00TN15PipelineConfig(numerics_profile="official")
 
 
+def test_gr00t_does_not_claim_unrelated_models_in_a_parent_directory():
+    parent = "/models/gr00t-n1.5-experiment/"
+    for model in ("Cosmos3-Edge", "Qwen3-1.7B", "pi05_base"):
+        assert get_non_diffusers_pipeline_name(
+            parent + model
+        ) == get_non_diffusers_pipeline_name(model)
+
+
+def test_gr00t_request_decodes_only_the_selected_step_noise():
+    noise = np.ones((2, 4, TINY.action_horizon, TINY.action_dim), np.float32)
+    payload = {
+        "input": {"observation": {"step_noise": {"values": [0], "shape": [2]}}},
+        "parameters": {"step_noise": _json_tensor(noise)},
+    }
+    sp = build_action_sampling_params(payload, _server_args())
+    assert np.array_equal(sp.step_noise, noise)
+
+
 def test_registry_patterns_do_not_collide():
     assert get_non_diffusers_pipeline_name("nvidia/GR00T-N1.5-3B") == "GR00TN15Pipeline"
     assert (
@@ -534,6 +553,11 @@ def test_local_checkpoints_are_identified_by_config_model_type(tmp_path):
         (path / "config.json").write_text(json.dumps({"model_type": model_type}))
         return str(path)
 
+    pi05 = checkpoint("pi05-gr00t-comparison", "pi05")
+    n16_alias = checkpoint("GR00T-N1.5-3B", "Gr00tN1d6")
+    assert get_non_diffusers_pipeline_name(n16_alias) is None
+    assert not is_registered_diffusion_model_path(n16_alias)
+    assert get_non_diffusers_pipeline_name(pi05) == "Pi05Pipeline"
     n15 = checkpoint("my-finetune", "gr00t_n1_5")
     n16 = checkpoint("RLinf-Gr00t-N1d6-Spatial", "Gr00tN1d6")
 
