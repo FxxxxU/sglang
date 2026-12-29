@@ -1,27 +1,31 @@
 # SPDX-License-Identifier: Apache-2.0
-"""GR00T N1.5 metadata for the generic action endpoint."""
+"""GR00T N1.5 request and response fields for the generic action endpoint."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import msgspec
+import numpy as np
 
 from sglang.multimodal_gen.configs.sample.gr00t_n15 import (
     ACTION_SPACES,
     PREPROCESSED_FIELDS,
-)
-from sglang.multimodal_gen.runtime.pipelines_core.stages.model_specific_stages.gr00t_n15 import (
-    ENV_ACTION_CONVERTERS,
-)
-from sglang.multimodal_gen.runtime.pipelines_core.stages.model_specific_stages.gr00t_n15_preprocess import (
-    EMBODIMENT_LAYOUTS,
-    EMBODIMENT_TAG_TO_ID,
+    GR00TN15SamplingParams,
 )
 from sglang.multimodal_gen.runtime.server_args import ServerArgs
 
 
 def gr00t_n15_action_metadata(server_args: ServerArgs) -> dict[str, Any]:
+    from sglang.multimodal_gen.runtime.pipelines_core.stages.model_specific_stages.gr00t_n15 import (
+        ENV_ACTION_CONVERTERS,
+    )
+    from sglang.multimodal_gen.runtime.pipelines_core.stages.model_specific_stages.gr00t_n15_preprocess import (
+        EMBODIMENT_LAYOUTS,
+        EMBODIMENT_TAG_TO_ID,
+    )
+
     config = server_args.pipeline_config
     layout = EMBODIMENT_LAYOUTS[config.embodiment_tag]
     return {
@@ -75,3 +79,48 @@ def gr00t_n15_action_metadata(server_args: ServerArgs) -> dict[str, Any]:
             "sde_sampling": True,
         },
     }
+
+
+def request_fields(
+    payload: dict[str, Any],
+    observation: dict[str, Any],
+    decode_tensor: Callable[[dict[str, Any]], Any],
+) -> dict[str, Any]:
+    """Only decode the selected source of each whitelisted GR00T field."""
+    parameters = payload.get("parameters") or {}
+    sampling_kwargs = {}
+    for name in GR00TN15SamplingParams.request_fields:
+        if name in parameters:
+            value = parameters[name]
+        elif name in GR00TN15SamplingParams.tensor_fields:
+            value = (payload.get("input") or {}).get(name, observation.get(name))
+            if value is None:
+                value = observation.get(f"observation.{name}")
+        else:
+            value = observation.get(name)
+        if value is not None:
+            if name in GR00TN15SamplingParams.tensor_fields and isinstance(value, dict):
+                value = decode_tensor(value)
+            sampling_kwargs[name] = value
+    return sampling_kwargs
+
+
+def _to_builtin(value: Any) -> Any:
+    """Recursively convert numpy values (also inside dicts/lists) for JSON."""
+    if isinstance(value, (np.ndarray, np.generic)):
+        return value.tolist()
+    if isinstance(value, dict):
+        return {key: _to_builtin(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_to_builtin(item) for item in value]
+    return value
+
+
+def add_rollout_fields(
+    data: list[dict[str, Any]], extras: dict[str, Any], preserve_numpy: bool
+) -> None:
+    """Attach each observation's PPO tensors to its action in input order."""
+    for name, values in extras.items():
+        for index, record in enumerate(data):
+            value = values[index]
+            record[name] = value if preserve_numpy else _to_builtin(value)

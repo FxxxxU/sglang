@@ -44,7 +44,7 @@ from sglang.multimodal_gen.runtime.pipelines_core.stages.model_specific_stages.g
     GR00TN15Observation,
 )
 from sglang.multimodal_gen.runtime.utils.torch_compile import build_torch_compile_kwargs
-from sglang.multimodal_gen.runtime.vla.cuda_graph import VLATensorGraphRunner
+from sglang.multimodal_gen.runtime.vla.gr00t_n15_cuda_graph import VLATensorGraphRunner
 
 if TYPE_CHECKING:
     from sglang.multimodal_gen.configs.pipeline_configs.gr00t_n15 import (

@@ -9,7 +9,6 @@ information based on model paths or other identifiers.
 
 import dataclasses
 import importlib
-import json
 import os
 import pkgutil
 from functools import lru_cache
@@ -58,7 +57,9 @@ from sglang.multimodal_gen.configs.pipeline_configs.glm_image import (
     GlmImagePipelineConfig,
 )
 from sglang.multimodal_gen.configs.pipeline_configs.gr00t_n15 import (
+    GR00T_N15_HF_IDS,
     GR00TN15PipelineConfig,
+    is_local_gr00t_n15,
 )
 from sglang.multimodal_gen.configs.pipeline_configs.hunyuan3d import (
     Hunyuan3D2PipelineConfig,
@@ -333,26 +334,6 @@ _MODEL_HF_PATH_TO_NAME: Dict[str, str] = {}
 # Detectors to identify model families from paths or class names
 _MODEL_NAME_DETECTORS: List[Tuple[str, Callable[[str], bool]]] = []
 
-# Unlike repository names, local directories can be renamed freely. Resolve
-# their model_type to the same registered HF ID for CLI and config discovery.
-_GR00T_N15_HF_IDS = ("nvidia/GR00T-N1.5-3B", "RLinf/RLinf-Gr00t-SFT-Spatial")
-_GR00T_N15_MODEL_TYPE = "gr00t_n1_5"
-
-
-def _local_checkpoint_model_type(model_path: str) -> Optional[str]:
-    """Return `model_type` from a local checkpoint's config.json, if any."""
-    config_path = os.path.join(model_path, "config.json")
-    if not os.path.isfile(config_path):
-        return None
-    try:
-        with open(config_path, encoding="utf-8") as f:
-            config = json.load(f)
-    except (OSError, ValueError):
-        return None
-    model_type = config.get("model_type") if isinstance(config, dict) else None
-    return model_type if isinstance(model_type, str) else None
-
-
 # native pipelines do not have a diffusers model_index.json. Keep their path
 # aliases next to the resolver that consumes them so CLI detection and
 # pipeline selection cannot drift apart
@@ -362,7 +343,7 @@ KNOWN_NON_DIFFUSERS_DIFFUSION_MODEL_PATTERNS: Dict[str, str] = {
     "lerobot/pi05": "Pi05Pipeline",
     "pi05": "Pi05Pipeline",
     "pi0.5": "Pi05Pipeline",
-    **{path.lower(): "GR00TN15Pipeline" for path in _GR00T_N15_HF_IDS},
+    **{path.lower(): "GR00TN15Pipeline" for path in GR00T_N15_HF_IDS},
     "hunyuan3d": "Hunyuan3D2Pipeline",
     "flux.2-dev-nvfp4": "Flux2NvfpPipeline",
     "fal/ideogram-v4-fast": "Ideogram4FastPipeline",
@@ -477,12 +458,12 @@ def _normalize_hf_cache_path(path: str) -> str:
 
 def _registered_paths_for_checkpoint(model_path: str) -> Tuple[str, List[str]]:
     """A local config takes precedence over a misleading GR00T directory name."""
-    model_type = _local_checkpoint_model_type(model_path)
+    is_gr00t = is_local_gr00t_n15(model_path)
     paths = sorted(_MODEL_HF_PATH_TO_NAME, key=len, reverse=True)
-    if model_type == _GR00T_N15_MODEL_TYPE:
-        model_path = _GR00T_N15_HF_IDS[0]
-    elif model_type is not None:
-        paths = [path for path in paths if path not in _GR00T_N15_HF_IDS]
+    if is_gr00t:
+        model_path = GR00T_N15_HF_IDS[0]
+    elif is_gr00t is False:
+        paths = [path for path in paths if path not in GR00T_N15_HF_IDS]
     return model_path, paths
 
 
@@ -813,7 +794,7 @@ def _register_configs():
     register_configs(
         sampling_param_cls=GR00TN15SamplingParams,
         pipeline_config_cls=GR00TN15PipelineConfig,
-        hf_model_paths=list(_GR00T_N15_HF_IDS),
+        hf_model_paths=list(GR00T_N15_HF_IDS),
     )
 
     # LTX-2
@@ -1412,13 +1393,13 @@ def is_known_non_diffusers_multimodal_model(model_path: str) -> bool:
 
 def get_non_diffusers_pipeline_name(model_path: str) -> Optional[str]:
     """Get the pipeline name for a known non-diffusers model."""
-    model_type = _local_checkpoint_model_type(model_path)
-    if model_type == _GR00T_N15_MODEL_TYPE:
+    is_gr00t = is_local_gr00t_n15(model_path)
+    if is_gr00t:
         return "GR00TN15Pipeline"
     normalized_model_path = _normalize_hf_cache_path(model_path)
     model_short_name = get_model_short_name(normalized_model_path)
     for pattern, pipeline_name in KNOWN_NON_DIFFUSERS_DIFFUSION_MODEL_PATTERNS.items():
-        if pipeline_name == "GR00TN15Pipeline" and model_type is not None:
+        if pipeline_name == "GR00TN15Pipeline" and is_gr00t is False:
             continue
         pattern = pattern.lower()
         if "/" not in pattern and pattern in normalized_model_path:

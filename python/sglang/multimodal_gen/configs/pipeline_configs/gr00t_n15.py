@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -29,6 +31,27 @@ _DTYPES = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}
 # inv_freq, RLinf Euler form, bf16 state round trip). "official" (Isaac-GR00T
 # Gr00tPolicy numerics) is reserved and not implemented yet.
 NUMERICS_PROFILES = ("rlinf",)
+
+
+# Unlike repository names, local directories can be renamed freely. Resolve
+# their model_type to the same registered HF ID for CLI and config discovery.
+GR00T_N15_HF_IDS = ("nvidia/GR00T-N1.5-3B", "RLinf/RLinf-Gr00t-SFT-Spatial")
+
+
+def is_local_gr00t_n15(model_path: str) -> bool | None:
+    """Return None when no local model type is available for detection."""
+    config_path = os.path.join(model_path, "config.json")
+    if not os.path.isfile(config_path):
+        return None
+    try:
+        with open(config_path, encoding="utf-8") as f:
+            config = json.load(f)
+    except (OSError, ValueError):
+        return None
+    model_type = config.get("model_type") if isinstance(config, dict) else None
+    if not isinstance(model_type, str):
+        return None
+    return model_type == "gr00t_n1_5"
 
 
 # Dataclass because PipelineConfig is one; new standalone containers use msgspec.

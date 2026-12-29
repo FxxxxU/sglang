@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -125,7 +126,7 @@ class GR00TN15SamplingParams(ActionSamplingParams):
                     else {
                         "noise_method": self.noise_method,
                         "noise_level": float(self.noise_level),
-                        "sde_steps": tuple(int(s) for s in self.sde_steps),
+                        "sde_steps": tuple(self.sde_steps),
                     }
                 ),
                 "return_chains": self.return_chains,
@@ -162,11 +163,27 @@ class GR00TN15SamplingParams(ActionSamplingParams):
             )
         if self.noise_method not in NOISE_METHODS:
             raise ValueError(f"noise_method must be one of {NOISE_METHODS}")
-        if self.sde_steps and any(
-            not 0 <= int(s) < self.num_inference_steps for s in self.sde_steps
+        if (
+            isinstance(self.noise_level, bool)
+            or not isinstance(self.noise_level, (float, int))
+            or not math.isfinite(self.noise_level)
+            or self.noise_level < 0
+        ):
+            raise ValueError("noise_level must be a finite non-negative number")
+        # flow_cps scales the standard deviation by sin(pi * noise_level / 2).
+        if self.noise_method == "flow_cps" and self.noise_level >= 2:
+            raise ValueError("flow_cps requires noise_level in [0, 2)")
+        if self.sde_steps is not None and (
+            not isinstance(self.sde_steps, (list, tuple))
+            or any(
+                isinstance(step, bool)
+                or not isinstance(step, int)
+                or not 0 <= step < self.num_inference_steps
+                for step in self.sde_steps
+            )
         ):
             raise ValueError(
-                f"sde_steps must lie in [0, {self.num_inference_steps}), "
+                f"sde_steps must be integers in [0, {self.num_inference_steps}), "
                 f"got {self.sde_steps!r}"
             )
 

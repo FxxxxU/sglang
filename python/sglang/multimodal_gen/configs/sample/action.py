@@ -4,7 +4,7 @@ import argparse
 import dataclasses
 import os
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any
 
 from sglang.multimodal_gen.configs.sample.sampling_params import (
     DataType,
@@ -19,11 +19,6 @@ if TYPE_CHECKING:
 @dataclass
 class ActionSamplingParams:
     """Sampling parameters for policies that generate continuous actions."""
-
-    # Model-specific fields the HTTP builder copies from `parameters`, then
-    # from the observation; anything not listed here is never request-settable.
-    request_fields: ClassVar[tuple[str, ...]] = ()
-    tensor_fields: ClassVar[tuple[str, ...]] = ()
 
     data_type: DataType = DataType.ACTION
     request_id: str | None = field(default=None, metadata={"batch_sig_exclude": True})

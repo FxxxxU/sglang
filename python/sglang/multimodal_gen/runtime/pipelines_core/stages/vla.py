@@ -493,39 +493,21 @@ class VLAActionPostprocessStage(PipelineStage):
             if isinstance(action_batch, np.ndarray):
                 actions_out = action_batch[0]
 
-        return vla_output_batch(batch, actions_out, postprocess_start=start)
+        payload = {
+            "request_id": batch.request_id,
+            "actions": actions_out,
+        }
+        payload["parameters"] = {"num_inference_steps": batch.num_inference_steps}
+        if options.get("return_timing", True):
+            timings = dict(vla_timings(batch))
+            timings["postprocess_ms"] = (time.perf_counter() - start) * 1000
+            payload["timings"] = timings
+        if not batch.is_warmup:
+            payload["cache"] = state.get("cache", {})
+        if state.get("parallel") is not None:
+            payload["parallel"] = state["parallel"]
 
-
-def vla_output_batch(
-    batch: Req,
-    actions: Any,
-    *,
-    postprocess_start: float,
-    parameters: dict[str, Any] | None = None,
-    extras: dict[str, Any] | None = None,
-) -> OutputBatch:
-    """Terminal VLA payload; `extras` values are per-input ([N, ...]) arrays."""
-    state = vla_state(batch)
-    payload = {
-        "request_id": batch.request_id,
-        "actions": actions,
-    }
-    payload["parameters"] = {
-        "num_inference_steps": batch.num_inference_steps,
-        **(parameters or {}),
-    }
-    if extras:
-        payload["extras"] = extras
-    if vla_options(batch).get("return_timing", True):
-        timings = dict(vla_timings(batch))
-        timings["postprocess_ms"] = (time.perf_counter() - postprocess_start) * 1000
-        payload["timings"] = timings
-    if not batch.is_warmup:
-        payload["cache"] = state.get("cache", {})
-    if state.get("parallel") is not None:
-        payload["parallel"] = state["parallel"]
-
-    return OutputBatch(
-        output=[payload],
-        metrics=batch.metrics,
-    )
+        return OutputBatch(
+            output=[payload],
+            metrics=batch.metrics,
+        )

@@ -20,6 +20,7 @@ from sglang.multimodal_gen.configs.pipeline_configs.gr00t_n15 import (
 from sglang.multimodal_gen.configs.sample.action import ActionSamplingParams
 from sglang.multimodal_gen.configs.sample.cosmos3 import Cosmos3SamplingParams
 from sglang.multimodal_gen.configs.sample.sampling_params import SamplingParams
+from sglang.multimodal_gen.runtime.entrypoints.action import gr00t_n15
 from sglang.multimodal_gen.runtime.entrypoints.action.cosmos3 import (
     build_cosmos3_action_sampling_params,
     cosmos3_action_metadata,
@@ -101,8 +102,6 @@ def _decode_tensor_payload(payload: dict[str, Any]) -> Any:
 
 
 def _normalize_image_value(value: Any) -> Any:
-    if isinstance(value, (list, tuple)) and value and isinstance(value[0], dict):
-        return [_normalize_image_value(item) for item in value]
     if not isinstance(value, dict):
         return value
     if "b64_json" in value or "base64" in value:
@@ -127,10 +126,18 @@ def _normalize_observation(observation: dict[str, Any]) -> dict[str, Any]:
                 if isinstance(value, (list, tuple))
                 else _normalize_image_value(value)
             )
-    for key in ("state", "noise"):
-        for name in (key, f"observation.{key}"):
-            if isinstance(normalized.get(name), dict):
-                normalized[name] = _decode_tensor_payload(normalized[name])
+    state = normalized.get("state")
+    if isinstance(state, dict):
+        normalized["state"] = _decode_tensor_payload(state)
+    observation_state = normalized.get("observation.state")
+    if isinstance(observation_state, dict):
+        normalized["observation.state"] = _decode_tensor_payload(observation_state)
+    noise = normalized.get("noise")
+    if isinstance(noise, dict):
+        normalized["noise"] = _decode_tensor_payload(noise)
+    observation_noise = normalized.get("observation.noise")
+    if isinstance(observation_noise, dict):
+        normalized["observation.noise"] = _decode_tensor_payload(observation_noise)
     return normalized
 
 
@@ -156,11 +163,7 @@ def action_metadata(server_args: ServerArgs) -> dict[str, Any]:
     if isinstance(pipeline_config, Cosmos3Config):
         return cosmos3_action_metadata(server_args)
     if isinstance(pipeline_config, GR00TN15PipelineConfig):
-        from sglang.multimodal_gen.runtime.entrypoints.action.gr00t_n15 import (
-            gr00t_n15_action_metadata,
-        )
-
-        return gr00t_n15_action_metadata(server_args)
+        return gr00t_n15.gr00t_n15_action_metadata(server_args)
 
     policy_family = getattr(
         pipeline_config,
@@ -390,19 +393,10 @@ def _build_action_model_sampling_params(
         "enable_prefix_cache": _runtime_bool(prefix_cache, True),
         "enable_cuda_graph": _runtime_bool(cuda_graph, True),
     }
-    for name in sampling_params_cls.request_fields:
-        if name in parameters:
-            value = parameters[name]
-        elif name in sampling_params_cls.tensor_fields:
-            value = (payload.get("input") or {}).get(name, observation.get(name))
-            if value is None:
-                value = observation.get(f"observation.{name}")
-        else:
-            value = observation.get(name)
-        if value is not None:
-            if name in sampling_params_cls.tensor_fields and isinstance(value, dict):
-                value = _decode_tensor_payload(value)
-            sampling_kwargs[name] = value
+    if isinstance(pipeline_config, GR00TN15PipelineConfig):
+        sampling_kwargs.update(
+            gr00t_n15.request_fields(payload, observation, _decode_tensor_payload)
+        )
     supported_fields = _sampling_params_field_names(sampling_params_cls)
     sp = sampling_params_cls(
         **{
@@ -452,17 +446,6 @@ async def infer_action(
     return response.output[0]
 
 
-def _to_builtin(value: Any) -> Any:
-    """Recursively convert numpy values (also inside dicts/lists) for JSON."""
-    if isinstance(value, (np.ndarray, np.generic)):
-        return value.tolist()
-    if isinstance(value, dict):
-        return {key: _to_builtin(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_to_builtin(item) for item in value]
-    return value
-
-
 def action_generation_response(
     output: dict[str, Any],
     server_args: ServerArgs,
@@ -484,7 +467,6 @@ def action_generation_response(
             f"{tuple(action_array.shape)}"
         )
 
-    extras = output.get("extras") or {}
     data = []
     for input_index, action_values in enumerate(action_array):
         action_shape = list(action_values.shape)
@@ -499,22 +481,20 @@ def action_generation_response(
         for name in ("action_mode", "domain_id", "raw_action_dim"):
             if output.get(name) is not None:
                 action[name] = output[name]
-        record = {
-            "index": input_index,
-            "input_index": input_index,
-            "candidate_index": 0,
-            "action": action,
-        }
-        for name, values in extras.items():
-            value = values[input_index]
-            if not preserve_numpy:
-                value = _to_builtin(value)
-            record[name] = value
-        data.append(record)
+        data.append(
+            {
+                "index": input_index,
+                "input_index": input_index,
+                "candidate_index": 0,
+                "action": action,
+            }
+        )
 
     action_shape = data[0]["action"]["shape"]
 
     pipeline_config = server_args.pipeline_config
+    if isinstance(pipeline_config, GR00TN15PipelineConfig):
+        gr00t_n15.add_rollout_fields(data, output.get("extras", {}), preserve_numpy)
     if isinstance(pipeline_config, Cosmos3Config):
         default_num_inference_steps = Cosmos3SamplingParams().num_inference_steps
     else:

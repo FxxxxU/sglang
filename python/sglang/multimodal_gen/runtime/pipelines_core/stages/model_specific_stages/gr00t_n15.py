@@ -35,7 +35,6 @@ from sglang.multimodal_gen.runtime.pipelines_core.stages.model_specific_stages.g
 from sglang.multimodal_gen.runtime.pipelines_core.stages.vla import (
     synchronize_vla_action_tensor,
     vla_options,
-    vla_output_batch,
     vla_state,
     vla_timings,
 )
@@ -241,7 +240,8 @@ class GR00TN15PostprocessStage(PipelineStage):
     def forward(self, batch: Req, server_args: ServerArgs) -> OutputBatch:
         start = time.perf_counter()
         options = vla_options(batch)
-        result: GR00TN15ActionResult = vla_state(batch)["action_result"]
+        state = vla_state(batch)
+        result: GR00TN15ActionResult = state["action_result"]
         output_format = str(options.get("output_format") or "list")
         action_space = str(options.get("action_space") or "raw")
         chunk = options.get("action_chunk") or result.actions.shape[1]
@@ -256,17 +256,27 @@ class GR00TN15PostprocessStage(PipelineStage):
         if options.get("return_value"):
             extras["value"] = _to_output(result.value, output_format)
         if options.get("return_model_inputs"):
-            state = vla_state(batch)
             extras["model_inputs"] = model_inputs_per_input(
                 state["observation_batch"],
                 output_format,
                 host_pixel_values=state.get("host_pixel_values"),
                 pixel_fingerprint=state.get("pixel_fingerprint"),
             )
-        return vla_output_batch(
-            batch,
-            _to_output(actions, output_format),
-            postprocess_start=start,
-            parameters={"action_space": action_space, "action_chunk": chunk},
-            extras=extras,
-        )
+        payload = {
+            "request_id": batch.request_id,
+            "actions": _to_output(actions, output_format),
+            "parameters": {
+                "num_inference_steps": batch.num_inference_steps,
+                "action_space": action_space,
+                "action_chunk": chunk,
+            },
+        }
+        if extras:
+            payload["extras"] = extras
+        if options.get("return_timing", True):
+            timings = dict(vla_timings(batch))
+            timings["postprocess_ms"] = (time.perf_counter() - start) * 1000
+            payload["timings"] = timings
+        if not batch.is_warmup:
+            payload["cache"] = state["cache"]
+        return OutputBatch(output=[payload], metrics=batch.metrics)

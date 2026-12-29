@@ -632,7 +632,20 @@ class GR00TN15Preprocessor:
                 "pixel_values must provide the same number of cameras per sample"
             )
         state = _as_batch(raw["state"], dtype=torch.float32, ndim=3)
+        expected = (batch_size, 1, self.config.max_state_dim)
+        if state.shape != expected:
+            raise ValueError(
+                f"state must have shape {expected}, got {tuple(state.shape)}"
+            )
         state_mask = raw.get("state_mask")
+        if state_mask is None:
+            state_mask = torch.ones_like(state, dtype=torch.bool)
+        else:
+            state_mask = _as_batch(state_mask, dtype=torch.bool, ndim=3)
+            if state_mask.shape != expected:
+                raise ValueError(
+                    f"state_mask must have shape {expected}, got {tuple(state_mask.shape)}"
+                )
         prompts = raw.get("prompt") or [""] * batch_size
         return GR00TN15Observation(
             prompt=(
@@ -644,11 +657,7 @@ class GR00TN15Preprocessor:
             input_ids=input_ids.long(),
             attention_mask=attention_mask.long(),
             state=state,
-            state_mask=(
-                torch.ones_like(state, dtype=torch.bool)
-                if state_mask is None
-                else _as_batch(state_mask, dtype=torch.bool, ndim=3)
-            ),
+            state_mask=state_mask,
             embodiment_id=embodiment_id,
             noise=self._noise(raw.get("noise"), batch_size),
             step_noise=self._step_noise(raw, batch_size),

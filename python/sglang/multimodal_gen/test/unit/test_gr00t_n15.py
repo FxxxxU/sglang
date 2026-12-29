@@ -42,7 +42,7 @@ from sglang.multimodal_gen.runtime.pipelines_core.stages.model_specific_stages.g
     unnormalize,
 )
 from sglang.multimodal_gen.runtime.platforms import AttentionBackendEnum
-from sglang.multimodal_gen.runtime.vla.cuda_graph import VLATensorGraphRunner
+from sglang.multimodal_gen.runtime.vla.gr00t_n15_cuda_graph import VLATensorGraphRunner
 
 TINY = GR00TN15ArchConfig(
     vision_hidden_size=32,
@@ -496,6 +496,16 @@ def test_preprocessed_tensors_decode_from_json(prefix):
         ({"embodiment_tag": "gr1"}, "embodiment"),
         ({"action_horizon": 50}, "fixed by the checkpoint"),
         ({"sde_steps": [4]}, "sde_steps"),
+        ({"sde_steps": [1.5]}, "sde_steps"),
+        ({"sde_steps": [True]}, "sde_steps"),
+        ({"sde_steps": 1}, "sde_steps"),
+        ({"sde_steps": [0], "noise_level": -0.5}, "noise_level"),
+        ({"sde_steps": [0], "noise_level": float("nan")}, "noise_level"),
+        ({"sde_steps": [0], "noise_level": float("inf")}, "noise_level"),
+        (
+            {"sde_steps": [0], "noise_method": "flow_cps", "noise_level": 2.5},
+            "noise_level",
+        ),
     ],
 )
 def test_request_validation(parameters, message):
@@ -585,7 +595,9 @@ def _tiny_preprocessor() -> GR00TN15Preprocessor:
     # Pre-processed bypass only; raw preprocessing needs the real tokenizer.
     pre = GR00TN15Preprocessor.__new__(GR00TN15Preprocessor)
     pre.config = GR00TN15ProcessorConfig(
-        action_horizon=TINY.action_horizon, action_dim=TINY.action_dim
+        action_horizon=TINY.action_horizon,
+        action_dim=TINY.action_dim,
+        max_state_dim=TINY.max_state_dim,
     )
     pre.embodiment_id = 2
     return pre
@@ -682,6 +694,32 @@ def test_preprocessed_request_rejects_invalid_indices(field, value):
         _run_stages(_tiny_policy(), obs)
 
 
+@pytest.mark.parametrize(
+    "field, shape",
+    [
+        ("state", (2, 2, TINY.max_state_dim)),
+        ("state", (1, 1, TINY.max_state_dim)),
+        ("state", (2, 1, TINY.max_state_dim - 1)),
+        ("state_mask", (2, 2, TINY.max_state_dim)),
+    ],
+)
+def test_preprocessed_state_contract(field, shape):
+    obs = _observation(batch=2)
+    inputs = {
+        key: getattr(obs, key)
+        for key in (
+            "input_ids",
+            "attention_mask",
+            "pixel_values",
+            "state",
+            "state_mask",
+        )
+    }
+    inputs[field] = torch.ones(shape, dtype=inputs[field].dtype)
+    with pytest.raises(ValueError, match=field):
+        _tiny_preprocessor()(inputs)
+
+
 def test_image_token_counts_must_match_each_sample():
     obs = _observation(batch=2)
     obs.input_ids[0, 2] = 0
@@ -702,6 +740,9 @@ def test_stage_chain_matches_policy_and_keeps_input_order():
     for i, record in enumerate(response["data"]):
         assert np.array_equal(record["action"]["values"], expected[i].numpy())
     assert response["usage"]["batch_size"] == 3
+    assert response["cache"]["hit"] is False
+    assert "postprocess_ms" in response["timings"]
+    assert "extras" not in output
 
 
 def test_action_spaces_chunk_and_extras():
