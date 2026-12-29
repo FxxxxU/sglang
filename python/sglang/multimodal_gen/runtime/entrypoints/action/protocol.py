@@ -14,9 +14,13 @@ import numpy as np
 from PIL import Image
 
 from sglang.multimodal_gen.configs.pipeline_configs.cosmos3 import Cosmos3Config
+from sglang.multimodal_gen.configs.pipeline_configs.gr00t_n15 import (
+    GR00TN15PipelineConfig,
+)
 from sglang.multimodal_gen.configs.sample.action import ActionSamplingParams
 from sglang.multimodal_gen.configs.sample.cosmos3 import Cosmos3SamplingParams
 from sglang.multimodal_gen.configs.sample.sampling_params import SamplingParams
+from sglang.multimodal_gen.runtime.entrypoints.action import gr00t_n15
 from sglang.multimodal_gen.runtime.entrypoints.action.cosmos3 import (
     build_cosmos3_action_sampling_params,
     cosmos3_action_metadata,
@@ -158,6 +162,8 @@ def action_metadata(server_args: ServerArgs) -> dict[str, Any]:
     pipeline_config = server_args.pipeline_config
     if isinstance(pipeline_config, Cosmos3Config):
         return cosmos3_action_metadata(server_args)
+    if isinstance(pipeline_config, GR00TN15PipelineConfig):
+        return gr00t_n15.gr00t_n15_action_metadata(server_args)
 
     policy_family = getattr(
         pipeline_config,
@@ -387,6 +393,10 @@ def _build_action_model_sampling_params(
         "enable_prefix_cache": _runtime_bool(prefix_cache, True),
         "enable_cuda_graph": _runtime_bool(cuda_graph, True),
     }
+    if isinstance(pipeline_config, GR00TN15PipelineConfig):
+        sampling_kwargs.update(
+            gr00t_n15.request_fields(payload, observation, _decode_tensor_payload)
+        )
     supported_fields = _sampling_params_field_names(sampling_params_cls)
     sp = sampling_params_cls(
         **{
@@ -483,6 +493,8 @@ def action_generation_response(
     action_shape = data[0]["action"]["shape"]
 
     pipeline_config = server_args.pipeline_config
+    if isinstance(pipeline_config, GR00TN15PipelineConfig):
+        gr00t_n15.add_rollout_fields(data, output.get("extras", {}), preserve_numpy)
     if isinstance(pipeline_config, Cosmos3Config):
         default_num_inference_steps = Cosmos3SamplingParams().num_inference_steps
     else:
